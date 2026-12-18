@@ -10,6 +10,9 @@ let kittyModel = null;
 let kittyTex = null;
 let useExternalKitty = false;
 
+let gameStarted = false;
+let hudLayer;
+
 let currentFoodType = "milkshake";
 let foodVisible = true;
 
@@ -26,6 +29,10 @@ let catEatTimer = 0;
 let bunnyEatTimer = 0;
 let wrongShakeTimer = 0;
 let wrongCooldown = 0;
+
+let bunnyStreak = 0;
+let bunnyExploded = false;
+let explosionParticles = [];
 
 const CAT_X = -120;
 const CAT_Z = -35;
@@ -46,6 +53,9 @@ async function setup() {
   createCanvas(800, 600, WEBGL);
   noStroke();
 
+  hudLayer = createGraphics(width, height);
+  hudLayer.textFont("sans-serif");
+
   // Capture and flip the video
   video = createCapture(VIDEO, { flipped: true });
   video.size(800, 600);
@@ -55,12 +65,11 @@ async function setup() {
   handPose.detectStart(video, gotHands);
 
   // Load bunny and kitty model
- 
-    bunnyModel = await loadModel("assets/bunny.obj", ".obj", true);
-    bunnyTex = await loadImage("assets/bunny_tex.png");
- 
-    kittyModel = await loadModel("assets/kitty.obj", ".obj", true);
-    kittyTex = await loadImage("assets/kitty_tex.png");
+  bunnyModel = await loadModel("assets/bunny.obj", ".obj", true);
+  bunnyTex = await loadImage("assets/bunny_tex.png");
+
+  kittyModel = await loadModel("assets/kitty.obj", ".obj", true);
+  kittyTex = await loadImage("assets/kitty_tex.png");
 
   spawnRandomFood();
 }
@@ -72,10 +81,10 @@ function gotHands(results) {
 // Spawn milkshake and pancake randomly, 80% chance of the pancake
 function spawnRandomFood() {
   if (random() < 0.2) {
-  currentFoodType = "milkshake";
-} else {
-  currentFoodType = "pancake";
-}
+    currentFoodType = "milkshake";
+  } else {
+    currentFoodType = "pancake";
+  }
   foodVisible = true;
   foodTargetX = 0;
   foodSmoothX = 0;
@@ -86,20 +95,50 @@ function spawnRandomFood() {
   foodSmoothZ = FOOD_DROP_Z;
 }
 
+function spawnExplosion() {
+  bunnyExploded = true;
+  foodVisible = false;
+  explosionParticles = [];
+
+  //Generate 40 particles with gravity and life at the position of Bunny 
+  for (let i = 0; i < 40; i++) {
+    let angle = random(TWO_PI);
+    let speed = random(2.5, 8.5);
+    explosionParticles.push({
+      x: BUNNY_X,
+      y: 20,
+      z: BUNNY_Z,
+      vx: cos(angle) * speed,
+      vy: random(-9, -2),
+      vz: sin(angle) * speed,
+      size: random(7, 16),
+      life: 70,
+      color: random([
+        [255, 195, 210],
+        [255, 230, 120],
+        [255, 110, 110],
+        [255, 255, 255],
+      ]),
+    });
+  }
+}
+
 function draw() {
   background(40);
 
   drawVideoBackground();
 
   // Fixed camera angle and lighting
-  camera(0, -10, 600, 0, 25, 0, 0, 1, 0);
-  // orbitControl()
+  //also affect the video plane
+ camera(0, -10, 600, 0, 25, 0, 0, 1, 0);
+  //To navigate in 3d space
+  //orbitControl()
   ambientLight(250);
   directionalLight(230, 200, 200, 0.3, 0.5, -0.8);
   // pointLight(220, 235, 255, 0, -140, 260);
 
   // Let the food fall and bounce off the table a bit
-  if (foodVisible && !foodOnTable) {
+  if (gameStarted && !bunnyExploded && foodVisible && !foodOnTable) {
     //Falling speed
     foodVelY += 0.85;
     foodY += foodVelY;
@@ -123,7 +162,7 @@ function draw() {
 
   // When the food is on the table
   // map the distence of finger tip to position of the food
-  if (indexTip && foodOnTable) {
+  if (gameStarted && !bunnyExploded && indexTip && foodOnTable) {
     foodTargetX = map(indexTip.x, 80, width - 80, -155, 155, true);
     // foodTargetZ = map(indexTip.y, 120, height - 120, -25, 65, true);
   }
@@ -136,7 +175,7 @@ function draw() {
 
   // Kitty only drinks the milkshake, and bunny only eats pancake
   // find the distance between food and characters
-  if (foodVisible && foodOnTable) {
+  if (gameStarted && !bunnyExploded && foodVisible && foodOnTable) {
     let dxToCat = abs(foodSmoothX - CAT_X);
     let dxToBunny = abs(foodSmoothX - BUNNY_X);
 
@@ -145,6 +184,7 @@ function draw() {
       if (currentFoodType === "milkshake") {
         foodVisible = false;
         catEatTimer = 32;
+        bunnyStreak = 0;
         spawnRandomFood();
       } else if (wrongCooldown <= 0) {
         wrongShakeTimer = 20;
@@ -156,7 +196,12 @@ function draw() {
       if (currentFoodType === "pancake") {
         foodVisible = false;
         bunnyEatTimer = 32;
-        spawnRandomFood();
+        bunnyStreak++;
+        if (bunnyStreak >= 4) {
+          spawnExplosion();
+        } else {
+          spawnRandomFood();
+        }
       } else if (wrongCooldown <= 0) {
         wrongShakeTimer = 20;
         wrongCooldown = 35;
@@ -173,8 +218,14 @@ function draw() {
   // Draw table, kitty, and bunny
   drawTableFlatBlock();
   drawCat3D(CAT_X, 20, CAT_Z, catEatTimer > 0);
-  drawBunny3D(BUNNY_X, 20, BUNNY_Z, bunnyEatTimer > 0);
 
+  //Only draw explosion particles if bunny explodes
+  if (!bunnyExploded) {
+    drawBunny3D(BUNNY_X, 20, BUNNY_Z, bunnyEatTimer > 0);
+  }
+  drawExplosionParticles();
+
+ //Check the food type, is it milkshake or pancake
   if (foodVisible) {
     let shakeX = wrongShakeTimer > 0 ? sin(frameCount * 0.9) * 8 : 0;
     if (currentFoodType === "milkshake") {
@@ -184,18 +235,65 @@ function draw() {
     }
   }
 
-  // Draw an indicator for finger tip
+  // Draw the instruction at the start
+  hudLayer.clear();
   if (indexTip) {
+    hudLayer.push();
+    hudLayer.fill(255, 0, 0);
+    hudLayer.noStroke();
+    hudLayer.ellipse(indexTip.x, indexTip.y, 12, 12);
+    hudLayer.pop();
+  }
+
+  if (!gameStarted) {
+    hudLayer.push();
+    hudLayer.fill(0, 180);
+    hudLayer.noStroke();
+    hudLayer.rect(0, 0, width, height);
+
+    hudLayer.fill(255);
+    hudLayer.textAlign(CENTER, CENTER);
+    hudLayer.textSize(22);
+    hudLayer.text(
+      "Press any to start. \nBunny eats pancake, kitty drinks milkshake",
+      width / 2,
+      height / 2
+    );
+    hudLayer.pop();
+  }
+
+  //No camera or lighting influence
+  push();
+  noLights();
+  resetMatrix();
+  ortho(-width / 2, width / 2, -height / 2, height / 2, -1000, 1000);
+  imageMode(CENTER);
+  image(hudLayer, 0, 0, width, height);
+  pop();
+}
+
+//Exlposion effect to mimic the blow-up of bunny
+function drawExplosionParticles() {
+  if (!bunnyExploded) return;
+
+  for (let i = explosionParticles.length - 1; i >= 0; i--) {
+    let p = explosionParticles[i];
+    p.vy += 0.28;
+    p.x += p.vx;
+    p.y += p.vy;
+    p.z += p.vz;
+    p.life--;
+
     push();
-    // Light is global so turn off the light, and the color won't be affected
-    // Else white
-    noLights();
-    resetMatrix();
-    translate(-width / 2, -height / 2);
-    fill(255, 0, 0);
+    translate(p.x, p.y, p.z);
+    fill(p.color[0], p.color[1], p.color[2]);
     noStroke();
-    ellipse(indexTip.x, indexTip.y, 12, 12);
+    sphere(p.size * (p.life / 70));
     pop();
+
+    if (p.life <= 0) {
+      explosionParticles.splice(i, 1);
+    }
   }
 }
 
@@ -257,7 +355,6 @@ function drawBunny3D(x, y, z, eating) {
 }
 
 // Milkshake and pancake
-// to be replaced to a model from assets
 function drawMilkshake3D(x, y, z) {
   push();
   translate(x, y, z);
@@ -308,4 +405,18 @@ function drawPancake3D(x, y, z) {
   box(14, 7, 14);
   pop();
   pop();
+}
+
+function keyPressed() {
+  if (!gameStarted) {
+    gameStarted = true;
+    spawnRandomFood();
+  }
+}
+
+function mousePressed() {
+  if (!gameStarted) {
+    gameStarted = true;
+    spawnRandomFood();
+  }
 }
